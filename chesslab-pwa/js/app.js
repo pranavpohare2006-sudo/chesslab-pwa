@@ -9,15 +9,20 @@ import {
 } from './chess-engine.js';
 import { saveFirebaseWebConfig } from './firebase-config.js';
 import { initFirebaseWeb, isFirebaseWebConfigured, mapFirebaseError, syncSnapshotToFirestore } from './firebase-sync.js';
-import { extractChessSignalsFromText, inspectPdfBuffer } from './pdf-service.js';
+import { buildGroundedBookAnswer, extractRequestedChapterNum, extractRequestedPages } from './book-qa.js';
+import { extractBookIndexFromBuffer, ocrAdditionalPages } from './pdf-service.js';
 import { playChessSound } from './sound.js';
 import {
+  deleteBookIndex,
   deletePdfBuffer,
+  getBookIndex,
   getGeminiBrowserKey,
   getLocalAccounts,
+  getPdfBuffer,
   getSessionUser,
   hashPassword,
   loadUserData,
+  saveBookIndex,
   saveLocalAccounts,
   savePdfBuffer,
   saveUserData,
@@ -84,6 +89,7 @@ const state = {
   libSearch: '',
   libFilter: 'ALL',
   selectedBookId: null,
+  bookIndexMeta: null,
   aiDomain: 'Chapters',
   aiBusy: false,
   aiMessages: [
@@ -403,59 +409,179 @@ const actions = {
   deleteBook(id) {
     state.data.books = state.data.books.filter((b) => b.id !== id);
     deletePdfBuffer(id);
+    deleteBookIndex(id);
     persistData();
     showToast('Book removed from library.');
     render();
+  },
+  async ensureBookIndexed(book, forceReindex = false) {
+    if (!book || !book.hasLocalPdf) return null;
+    if (!forceReindex) {
+      const existing = await getBookIndex(book.id);
+      if (existing && existing.indexVersion === 3 && existing.ok) {
+        state.bookIndexMeta = {
+          bookId: book.id,
+          busy: false,
+          ok: true,
+          pageCount: existing.pageCount,
+          readablePages: existing.readablePages,
+          ocrPagesCount: existing.ocrPagesCount || 0,
+          unscannedCount: existing.unscannedPages?.length || 0,
+          exercisesCount: existing.exercises?.length || 0,
+          totalChars: existing.totalChars,
+          isScannedLikely: existing.isScannedLikely,
+        };
+        return existing;
+      }
+    }
+
+    const buf = await getPdfBuffer(book.id);
+    if (!buf) {
+      state.bookIndexMeta = {
+        bookId: book.id,
+        busy: false,
+        ok: false,
+        pageCount: book.pageCount,
+        readablePages: 0,
+        ocrPagesCount: 0,
+        unscannedCount: 0,
+        exercisesCount: 0,
+        totalChars: 0,
+        isScannedLikely: false,
+      };
+      return null;
+    }
+
+    state.bookIndexMeta = { bookId: book.id, busy: true, progressText: 'Extracting PDF pages...' };
+    render();
+
+    const idx = await extractBookIndexFromBuffer(buf, book.title, book.id, (statusText) => {
+      state.bookIndexMeta = {
+        bookId: book.id,
+        busy: true,
+        progressText: statusText,
+      };
+      const el = appEl.querySelector('#ai-reindex-btn');
+      if (el) el.textContent = statusText;
+    });
+
+    if (idx.ok) {
+      await saveBookIndex(book.id, idx);
+      book.pageCount = idx.pageCount || book.pageCount;
+      book.chapters = idx.chapters || [];
+      if (idx.readablePages === 0) {
+        book.processingStage = 'NEEDS_OCR';
+        book.processingProgress = 25;
+        book.processingError = idx.ocrError || `Scanned PDF (${idx.pageCount} pages): no readable text extracted yet.`;
+      } else if ((idx.unscannedPages?.length || 0) > 0) {
+        book.processingStage = 'PARTIAL_OCR';
+        book.processingProgress = Math.min(95, Math.max(30, Math.round((idx.readablePages / Math.max(1, idx.pageCount)) * 100)));
+        book.processingError = idx.ocrError || '';
+      } else {
+        book.processingStage = 'READY';
+        book.processingProgress = 100;
+        book.processingError = '';
+      }
+      const firstReadable = idx.pages.find((p) => p.text && p.text.trim().length > 20);
+      book.aiOverview = firstReadable
+        ? `Extracted from p.${firstReadable.pageNumber}${firstReadable.source === 'OCR' ? ' (OCR)' : ''}: ${firstReadable.text.replace(/\s+/g, ' ').slice(0, 280)}`
+        : `No readable text layer or OCR text recovered across ${idx.pageCount} pages. Open PDF Reader to inspect pages visually.`;
+
+      if (idx.diagrams?.length > 0) {
+        const knownIds = new Set(state.data.diagrams.map((d) => d.id));
+        const fresh = idx.diagrams.filter((d) => !knownIds.has(d.id));
+        if (fresh.length) state.data.diagrams.unshift(...fresh);
+      }
+      if (idx.exercises?.length > 0) {
+        const knownPuz = new Set(state.data.puzzles.map((z) => z.id));
+        const verifiedEx = idx.exercises
+          .filter((e) => e.verified && !knownPuz.has(e.id))
+          .map((e) => ({
+            id: e.id,
+            bookId: e.bookId,
+            bookTitle: e.bookTitle,
+            chapter: e.chapter,
+            pageNumber: e.pageNumber,
+            puzzleNumber: e.puzzleNumber,
+            fen: e.fen,
+            sideToMove: e.sideToMove,
+            solutionMoves: e.solutionMoves,
+            altSolutionMoves: [],
+            bookExplanation: e.extractedText,
+            theme: 'Extracted Book Tactic',
+            difficulty: 'INTERMEDIATE',
+            confidence: 92,
+            verified: true,
+            solved: false,
+            solvedFirstTry: false,
+            incorrectCount: 0,
+            savedForRevision: false,
+            srsIntervalDays: 1,
+            nextReviewEpochMs: Date.now(),
+          }));
+        if (verifiedEx.length) state.data.puzzles.unshift(...verifiedEx);
+      }
+      persistData();
+    } else {
+      book.processingStage = 'EXTRACT_ERROR';
+      book.processingProgress = 0;
+      book.processingError = idx?.errorReason || 'PDF extraction failed.';
+      persistData();
+    }
+
+    state.bookIndexMeta = {
+      bookId: book.id,
+      busy: false,
+      ok: idx.ok,
+      pageCount: idx.pageCount,
+      readablePages: idx.readablePages,
+      ocrPagesCount: idx.ocrPagesCount || 0,
+      unscannedCount: idx.unscannedPages?.length || 0,
+      exercisesCount: idx.exercises?.length || 0,
+      totalChars: idx.totalChars,
+      isScannedLikely: idx.isScannedLikely,
+    };
+    render();
+    return idx;
   },
   async uploadPdf(file) {
     const id = `book_${Date.now()}`;
     const cleanTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Uploaded Chess Book';
     const buf = await file.arrayBuffer();
     await savePdfBuffer(id, buf);
-    const meta = await inspectPdfBuffer(buf);
 
     const book = {
       id,
       title: cleanTitle,
       author: 'Uploaded PDF',
       category: 'TACTICS',
-      pageCount: meta.pageCount || 1,
+      pageCount: 1,
       currentPage: 1,
       fileSizeBytes: file.size || buf.byteLength,
-      processingStage: 'UPLOADED',
-      processingProgress: 18,
+      processingStage: 'EXTRACTING',
+      processingProgress: 30,
+      processingError: '',
       ocrEnabled: true,
       bookmarked: false,
       hasLocalPdf: true,
-      chapters: [
-        { title: 'Ch. 1: Extracted Opening Pages', startPage: 1, endPage: Math.max(1, Math.ceil(meta.pageCount / 2)), concept: 'PDF Text Stream' },
-      ],
-      aiOverview: meta.firstPageText ? meta.firstPageText.slice(0, 320) : 'PDF stored offline in IndexedDB. Open Split-Screen Reader to inspect pages and board.',
+      chapters: [],
+      aiOverview: 'Extracting PDF pages and structure...',
     };
     state.data.books.unshift(book);
     state.selectedBookId = id;
     render();
 
-    const stages = [
-      ['EXTRACTING', 36],
-      ['RECOGNIZING_DIAGRAMS', 58],
-      ['EXTRACTING_MOVES', 78],
-      ['VERIFYING_POSITIONS', 92],
-      ['READY', 100],
-    ];
-    for (const [stg, pct] of stages) {
-      await new Promise((r) => setTimeout(r, 260));
-      book.processingStage = stg;
-      book.processingProgress = pct;
-      render();
-    }
+    const idx = await actions.ensureBookIndexed(book, true);
 
-    const signals = extractChessSignalsFromText(meta.firstPageText, cleanTitle, id, 1);
-    if (signals.diagrams.length > 0) {
-      state.data.diagrams.unshift(...signals.diagrams);
-      showToast(`Imported "${cleanTitle}" (${signals.diagrams.length} FEN diagrams extracted).`);
+    if (idx?.ok) {
+      const chNote = idx.chapters.length ? `${idx.chapters.length} chapter(s)` : 'Chapter structure not detected';
+      const diagNote = idx.diagrams.length ? `, ${idx.diagrams.length} FEN diagram(s)` : '';
+      showToast(`"${cleanTitle}" indexed (${idx.readablePages}/${idx.pageCount} pages, ${chNote}${diagNote}).`);
     } else {
-      showToast(`"${cleanTitle}" ready to study (${book.pageCount} pages).`);
+      book.processingStage = 'EXTRACT_ERROR';
+      book.processingProgress = 0;
+      book.processingError = idx?.errorReason || 'PDF extraction failed.';
+      showToast(`"${cleanTitle}" extraction failed: ${book.processingError}`);
     }
     persistData();
     render();
@@ -465,12 +591,11 @@ const actions = {
     if (!book) return;
     const buf = await file.arrayBuffer();
     await savePdfBuffer(bookId, buf);
-    const meta = await inspectPdfBuffer(buf);
     book.hasLocalPdf = true;
-    book.pageCount = meta.pageCount || book.pageCount;
     book.fileSizeBytes = file.size || buf.byteLength;
+    await actions.ensureBookIndexed(book, true);
     persistData();
-    showToast('Local PDF attached for full page rendering!');
+    showToast('Local PDF attached and indexed!');
     render();
   },
   openReader(bookId) {
@@ -479,13 +604,87 @@ const actions = {
     state.route = 'pdf_reader';
     render();
   },
-  openAnalyzer(bookId) {
+  openReaderAtPage(bookId, pageNumber) {
+    const targetBook = state.data.books.find((b) => b.id === bookId) || state.data.books[0];
+    if (targetBook) {
+      state.selectedBookId = targetBook.id;
+      targetBook.currentPage = Math.max(1, Math.min(targetBook.pageCount || 1, pageNumber || 1));
+      persistData();
+    }
+    state.readerState.extractedPageText = '';
+    state.route = 'pdf_reader';
+    render();
+  },
+  async openAnalyzer(bookId) {
     state.selectedBookId = bookId;
     state.route = 'ai_analyzer';
     render();
+    const book = state.data.books.find((b) => b.id === bookId);
+    if (book?.hasLocalPdf) {
+      await actions.ensureBookIndexed(book, false);
+    }
   },
-  selectBook(bookId) {
+  async selectBook(bookId) {
     state.selectedBookId = bookId;
+    state.bookIndexMeta = null;
+    render();
+    const book = state.data.books.find((b) => b.id === bookId);
+    if (book?.hasLocalPdf) {
+      await actions.ensureBookIndexed(book, false);
+    }
+  },
+  async reindexBook(bookId) {
+    const book = state.data.books.find((b) => b.id === bookId);
+    if (!book) return;
+    await actions.ensureBookIndexed(book, true);
+    showToast('PDF page & OCR index refreshed.');
+  },
+  async runRemainingOcr(bookId) {
+    const book = state.data.books.find((b) => b.id === bookId);
+    if (!book?.hasLocalPdf) return;
+    const existing = await actions.ensureBookIndexed(book, false);
+    const remaining = existing?.unscannedPages?.slice(0, 20) || [];
+    if (!remaining.length) return showToast('All pages are already indexed!');
+    const buf = await getPdfBuffer(book.id);
+    if (!buf) return showToast('PDF file not found in IndexedDB.');
+
+    state.bookIndexMeta = { ...state.bookIndexMeta, busy: true, progressText: `Running OCR on ${remaining.length} pages...` };
+    render();
+
+    const updated = await ocrAdditionalPages(buf, existing, remaining, (txt) => {
+      state.bookIndexMeta = { ...state.bookIndexMeta, busy: true, progressText: txt };
+      const el = appEl.querySelector('#ai-reindex-btn');
+      if (el) el.textContent = txt;
+    });
+    await saveBookIndex(book.id, updated);
+    book.chapters = updated.chapters || [];
+    if (updated.readablePages === 0) {
+      book.processingStage = 'NEEDS_OCR';
+      book.processingProgress = 25;
+      book.processingError = updated.ocrError || 'No OCR text extracted yet.';
+    } else if ((updated.unscannedPages?.length || 0) > 0) {
+      book.processingStage = 'PARTIAL_OCR';
+      book.processingProgress = Math.min(95, Math.max(30, Math.round((updated.readablePages / Math.max(1, updated.pageCount)) * 100)));
+      book.processingError = updated.ocrError || '';
+    } else {
+      book.processingStage = 'READY';
+      book.processingProgress = 100;
+      book.processingError = '';
+    }
+    persistData();
+    state.bookIndexMeta = {
+      bookId: book.id,
+      busy: false,
+      ok: updated.ok,
+      pageCount: updated.pageCount,
+      readablePages: updated.readablePages,
+      ocrPagesCount: updated.ocrPagesCount || 0,
+      unscannedCount: updated.unscannedPages?.length || 0,
+      exercisesCount: updated.exercises?.length || 0,
+      totalChars: updated.totalChars,
+      isScannedLikely: updated.isScannedLikely,
+    };
+    showToast(`OCR finished: ${updated.readablePages}/${updated.pageCount} pages now searchable.`);
     render();
   },
   setAiDomain(dom) {
@@ -498,63 +697,59 @@ const actions = {
     state.aiBusy = true;
     render();
 
-    const matchedChap =
-      book?.chapters?.find((c) => question.toLowerCase().includes(c.concept.split(' ')[0].toLowerCase())) ||
-      book?.chapters?.[0];
-    const citation = book ? `${book.title} • ${matchedChap?.title || 'Overview'} (p.${matchedChap?.startPage || 1})` : 'ChessLab Corpus';
-    const extracted = book?.aiOverview || 'No extracted text available for this selection.';
-
-    const gemKey = getGeminiBrowserKey();
-    let explanation = '';
-    let sourceTag = 'Grounded Local Book + Engine';
-
-    if (gemKey) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(gemKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    {
-                      text: `You are ChessLab AI. Book: "${book?.title}" (${citation}). Extracted summary: "${extracted}". Domain: ${state.aiDomain}. User question: "${question}". Answer concisely and clearly separate book facts from chess explanation.`,
-                    },
-                  ],
-                },
-              ],
-            }),
-          }
-        );
-        const json = await res.json();
-        const candidateText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (candidateText) {
-          explanation = candidateText;
-          sourceTag = 'Gemini + Book Grounded';
+    try {
+      let bookIndex = book?.hasLocalPdf ? await actions.ensureBookIndexed(book, false) : null;
+      // On-demand OCR if the user asked about specific unscanned scanned-PDF page(s) or chapter(s)
+      if (book?.hasLocalPdf && bookIndex?.ok) {
+        const reqPages = new Set(extractRequestedPages(question));
+        const reqChap = extractRequestedChapterNum(question);
+        const qChapters = bookIndex.chapters || [];
+        if (reqChap) {
+          qChapters
+            .filter((c) => c.title.toLowerCase().includes(reqChap))
+            .forEach((c) => reqPages.add(c.startPage));
+        } else if (/\b(chapter-?wise|by chapter|chapters?|main concepts|summarize|summary)\b/i.test(question)) {
+          qChapters.slice(0, 6).forEach((c) => reqPages.add(c.startPage));
         }
-      } catch {
-        // Fallback smoothly to grounded local explanation
+        const needOcr = Array.from(reqPages).filter((p) => bookIndex.unscannedPages?.includes(p));
+        if (needOcr.length > 0) {
+          const buf = await getPdfBuffer(book.id);
+          if (buf) {
+            bookIndex = await ocrAdditionalPages(buf, bookIndex, needOcr.slice(0, 4), (txt) => {
+              state.bookIndexMeta = { ...state.bookIndexMeta, busy: true, progressText: txt };
+            });
+            await saveBookIndex(book.id, bookIndex);
+            book.chapters = bookIndex.chapters;
+            persistData();
+          }
+        }
       }
+      const answer = await buildGroundedBookAnswer({
+        book,
+        bookIndex,
+        diagrams: state.data.diagrams,
+        puzzles: state.data.puzzles,
+        bookmarks: state.data.bookmarks,
+        question,
+        domain: state.aiDomain,
+        geminiKey: getGeminiBrowserKey(),
+      });
+      state.aiMessages.push({ role: 'assistant', ...answer });
+    } catch (err) {
+      state.aiMessages.push({
+        role: 'assistant',
+        sourceTag: 'Extraction Error',
+        citation: book?.title || 'Book Analyzer',
+        extracted: `Unable to inspect book content: ${err?.message || 'Unknown error.'}`,
+        explanation: 'Open the PDF Reader to inspect the file visually.',
+        engineNote: '',
+        offerPdfReader: true,
+        actionPage: book?.currentPage || 1,
+      });
+    } finally {
+      state.aiBusy = false;
+      render();
     }
-
-    if (!explanation) {
-      const refDiag = state.data.diagrams.find((d) => d.bookId === book?.id);
-      const b = refDiag ? parseFen(refDiag.fen) : parseFen(STARTING_FEN);
-      const eng = analyzePosition(b, 2);
-      explanation = `Focus on ${matchedChap?.concept || state.aiDomain} in "${book?.title}". Local engine analysis on the chapter's reference position favors ${eng.bestMoveSan} (${eng.evalLabel}) — ${eng.suggestedImprovement}`;
-    }
-
-    state.aiMessages.push({
-      role: 'assistant',
-      sourceTag,
-      citation,
-      extracted,
-      explanation,
-    });
-    state.aiBusy = false;
-    render();
   },
   selectDiagram(id) {
     state.selectedDiagramId = id;
@@ -984,7 +1179,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js').then((reg) => reg.update?.()).catch(() => {});
   });
 }
 

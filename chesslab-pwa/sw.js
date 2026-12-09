@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chesslab-pwa-v3';
+const CACHE_NAME = 'chesslab-pwa-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   './js/firebase-config.js',
   './js/firebase-sync.js',
   './js/pdf-service.js',
+  './js/book-qa.js',
   './js/board-ui.js',
   './js/sound.js',
   './js/views-primary.js',
@@ -46,11 +47,12 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Never cache external Firebase/Gemini API requests
+  // Never cache external Firebase/Gemini/CDN API requests
   if (
     url.hostname.includes('googleapis.com') ||
     url.hostname.includes('firebase') ||
-    url.hostname.includes('gstatic.com')
+    url.hostname.includes('gstatic.com') ||
+    url.hostname.includes('jsdelivr.net')
   ) {
     return;
   }

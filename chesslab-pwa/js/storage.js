@@ -4,7 +4,9 @@ const ACCOUNTS_KEY = 'chesslab_pwa_accounts_v1';
 const SESSION_KEY = 'chesslab_pwa_session_v1';
 const DATA_PREFIX = 'chesslab_pwa_data_v1_';
 const IDB_NAME = 'ChessLabPwaFiles';
+const IDB_VERSION = 2;
 const IDB_STORE = 'pdfs';
+const IDB_INDEX_STORE = 'book_indexes';
 
 const memoryStorage = new Map();
 
@@ -41,10 +43,13 @@ function openIdb() {
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(IDB_STORE)) {
         req.result.createObjectStore(IDB_STORE);
+      }
+      if (!req.result.objectStoreNames.contains(IDB_INDEX_STORE)) {
+        req.result.createObjectStore(IDB_INDEX_STORE);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -77,6 +82,44 @@ export async function deletePdfBuffer(bookId) {
     const db = await openIdb();
     const tx = db.transaction(IDB_STORE, 'readwrite');
     tx.objectStore(IDB_STORE).delete(bookId);
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+export async function saveBookIndex(bookId, indexObj) {
+  try {
+    const db = await openIdb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_INDEX_STORE, 'readwrite');
+      tx.objectStore(IDB_INDEX_STORE).put(indexObj, bookId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Best-effort IndexedDB index save
+  }
+}
+
+export async function getBookIndex(bookId) {
+  try {
+    const db = await openIdb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_INDEX_STORE, 'readonly');
+      const req = tx.objectStore(IDB_INDEX_STORE).get(bookId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteBookIndex(bookId) {
+  try {
+    const db = await openIdb();
+    const tx = db.transaction(IDB_INDEX_STORE, 'readwrite');
+    tx.objectStore(IDB_INDEX_STORE).delete(bookId);
   } catch {
     // Best-effort cleanup
   }
@@ -120,6 +163,14 @@ export function setSessionUser(user) {
   else safeSetItem(SESSION_KEY, JSON.stringify(user));
 }
 
+function sanitizeBook(b) {
+  if (!b || typeof b !== 'object') return b;
+  const chapters = Array.isArray(b.chapters)
+    ? b.chapters.filter((c) => !(c?.concept === 'PDF Text Stream' && c?.title === 'Ch. 1: Extracted Opening Pages'))
+    : [];
+  return { ...b, chapters };
+}
+
 function normalizeUserData(raw, displayName) {
   const starter = createStarterData();
   if (!raw || typeof raw !== 'object') {
@@ -138,7 +189,7 @@ function normalizeUserData(raw, displayName) {
         ? raw.profile.ratingHistory
         : starter.profile.ratingHistory,
     },
-    books: Array.isArray(raw.books) ? raw.books : starter.books,
+    books: Array.isArray(raw.books) ? raw.books.map(sanitizeBook) : starter.books,
     diagrams: Array.isArray(raw.diagrams) ? raw.diagrams : starter.diagrams,
     puzzles: Array.isArray(raw.puzzles) && raw.puzzles.length > 0 ? raw.puzzles : starter.puzzles,
     bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : starter.bookmarks,
@@ -150,8 +201,7 @@ export function loadUserData(uid, displayName = 'Chess Scholar') {
   try {
     const raw = safeGetItem(key);
     if (raw) {
-      const normalized = normalizeUserData(JSON.parse(raw), displayName);
-      return normalized;
+      return normalizeUserData(JSON.parse(raw), displayName);
     }
   } catch {
     // Fallback to starter seed

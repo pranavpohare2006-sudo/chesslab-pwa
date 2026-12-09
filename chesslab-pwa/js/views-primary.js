@@ -325,12 +325,21 @@ export function renderLibrary(container, state, actions) {
               </div>
 
               <div class="chips">
-                ${PIPELINE_STEPS.map(([k, lbl], idx) => `<span class="pill ${idx <= stageIdx ? 'emerald' : 'muted'}">${lbl}</span>`).join('')}
+                ${
+                  b.processingStage === 'EXTRACT_ERROR'
+                    ? '<span class="pill crimson">Extraction Failed</span>'
+                    : b.processingStage === 'NEEDS_OCR'
+                    ? '<span class="pill amber">Scanned — Needs OCR</span>'
+                    : b.processingStage === 'PARTIAL_OCR'
+                    ? `<span class="pill sky">Partially Indexed (${b.processingProgress}%)</span>`
+                    : PIPELINE_STEPS.map(([k, lbl], idx) => `<span class="pill ${idx <= stageIdx ? 'emerald' : 'muted'}">${lbl}</span>`).join('')
+                }
               </div>
+              ${b.processingError ? `<p class="section-sub" style="color:var(--crimson);">${esc(b.processingError)}</p>` : ''}
 
               <div>
                 <div class="row-between section-sub" style="margin-bottom:5px;">
-                  <span>Processing: ${b.processingProgress}%</span>
+                  <span>Indexed: ${b.processingProgress}%</span>
                   <span>Reading progress: p.${b.currentPage}/${b.pageCount} (${readPct}%)</span>
                 </div>
                 <div class="progress-track"><div class="progress-fill" style="width:${b.processingProgress}%"></div></div>
@@ -397,23 +406,39 @@ const AI_DOMAINS = [
 ];
 
 export function renderAiAnalyzer(container, state, actions) {
-  const { data, selectedBookId, aiDomain, aiMessages, aiBusy } = state;
+  const { data, selectedBookId, aiDomain, aiMessages, aiBusy, bookIndexMeta } = state;
   const book = data.books.find((b) => b.id === selectedBookId) || data.books[0];
   const bookDiagrams = data.diagrams.filter((d) => !book || d.bookId === book.id);
   const bookPuzzles = data.puzzles.filter((p) => !book || p.bookId === book.id);
+  const idxMeta = book && bookIndexMeta?.bookId === book.id ? bookIndexMeta : null;
+  const chapters = book?.chapters || [];
 
   container.innerHTML = `
     <div class="stack">
       <div class="section-header">
         <div>
           <h2>AI Book Analyzer</h2>
-          <p class="section-sub">Distinguishes extracted book passages from AI explanations with exact citations.</p>
+          <p class="section-sub">Retrieves actual PDF pages first and strictly separates extracted book text from explanations.</p>
         </div>
-        <span class="pill">${state.hasGeminiKey ? 'Gemini Connected' : 'Local Grounded Mode'}</span>
+        <span class="pill">${state.hasGeminiKey ? 'Gemini + PDF Grounded' : 'Local PDF Search Mode'}</span>
       </div>
 
       <div class="card stack">
-        <label class="stat-label">Active Chess Book</label>
+        <div class="row-between">
+          <label class="stat-label">Active Chess Book</label>
+          <div class="row">
+            ${
+              book?.hasLocalPdf && idxMeta?.unscannedCount > 0 && !idxMeta?.busy
+                ? `<button class="btn btn-outline btn-sm" id="ai-ocr-more-btn">OCR Next Pages (${idxMeta.unscannedCount} left)</button>`
+                : ''
+            }
+            ${
+              book?.hasLocalPdf
+                ? `<button class="btn btn-outline btn-sm" id="ai-reindex-btn" ${idxMeta?.busy ? 'disabled' : ''}>${idxMeta?.busy ? esc(idxMeta.progressText || 'Indexing PDF...') : 'Re-index PDF'}</button>`
+                : ''
+            }
+          </div>
+        </div>
         <select id="ai-book-sel" class="select">
           ${data.books.map((b) => `<option value="${esc(b.id)}" ${b.id === book?.id ? 'selected' : ''}>${esc(b.title)} — ${esc(b.author)}</option>`).join('')}
         </select>
@@ -428,20 +453,35 @@ export function renderAiAnalyzer(container, state, actions) {
           <div class="card-sub stack">
             <div class="row-between">
               <strong>${esc(aiDomain)} — ${esc(book.title)}</strong>
-              <span class="pill sky">${book.chapters?.length || 1} Chapters • ${bookPuzzles.length} Exercises</span>
+              <span class="pill sky">${chapters.length} Chapters • ${idxMeta?.exercisesCount ?? bookPuzzles.length} Exercises</span>
             </div>
+            ${
+              idxMeta
+                ? `<div class="section-sub">${
+                    idxMeta.busy
+                      ? esc(idxMeta.progressText)
+                      : idxMeta.isScannedLikely
+                      ? `⚠ Scanned PDF (${idxMeta.pageCount} pages, 0 decoded text/OCR pages). Use PDF Reader or OCR.`
+                      : `Indexed ${idxMeta.readablePages}/${idxMeta.pageCount} pages (${idxMeta.ocrPagesCount || 0} via OCR • ${idxMeta.totalChars} chars).`
+                  }</div>`
+                : ''
+            }
             <p class="section-sub">${esc(book.aiOverview)}</p>
-            <div class="stack">
-              ${(book.chapters || [])
-                .map(
-                  (c) => `
-                  <div class="row-between" style="font-size:0.86rem;">
-                    <span>${esc(c.title)} <span style="color:var(--muted);">(${esc(c.concept)})</span></span>
-                    <span class="mono" style="color:var(--lime);">p.${c.startPage}-${c.endPage}</span>
+            ${
+              chapters.length > 0
+                ? `<div class="stack">
+                    ${chapters
+                      .map(
+                        (c) => `
+                        <div class="row-between" style="font-size:0.86rem;gap:8px;">
+                          <span>${esc(c.title)} <span style="color:var(--muted);">(${esc(c.concept)})</span></span>
+                          <button class="chip ai-jump-pg" data-book="${esc(book.id)}" data-pg="${c.startPage}">p.${c.startPage}-${c.endPage}</button>
+                        </div>`
+                      )
+                      .join('')}
                   </div>`
-                )
-                .join('')}
-            </div>
+                : `<p class="section-sub" style="color:var(--amber);">Chapter structure not detected</p>`
+            }
             ${
               bookDiagrams.length
                 ? `<div class="section-sub">Linked positions: ${bookDiagrams.map((d) => `${esc(d.diagramLabel)} (p.${d.pageNumber})`).join(' • ')}</div>`
@@ -454,15 +494,20 @@ export function renderAiAnalyzer(container, state, actions) {
 
       <div class="card stack">
         <h3>Ask About This Book</h3>
-        <div class="row">
-          <input id="ai-q-input" class="input" style="flex:1;min-width:200px;" placeholder="Ask about a chapter, tactical motif, or position..." />
-          <button class="btn btn-primary" id="ai-ask-btn" ${aiBusy ? 'disabled' : ''}>${aiBusy ? 'Analyzing...' : 'Ask Book AI'}</button>
+        <div class="chips">
+          ${[
+            'Explain the main concepts taught in this chess book, organized by chapter.',
+            'Summarize chapters',
+            'Find exercises & solutions',
+            'Check page 1',
+          ]
+            .map((qp) => `<button class="chip ai-quick-q" data-q="${esc(qp)}">${esc(qp.length > 36 ? `${qp.slice(0, 34)}…` : qp)}</button>`)
+            .join('')}
         </div>
-        ${
-          !state.hasGeminiKey
-            ? `<p class="section-sub">Tip: Works offline using extracted book chapters &amp; local engine analysis. Add a Gemini API key in Settings anytime for generative deep-dives.</p>`
-            : ''
-        }
+        <div class="row">
+          <input id="ai-q-input" class="input" style="flex:1;min-width:200px;" placeholder="Ask about chapters, concepts, page numbers, exercises, or solutions..." />
+          <button class="btn btn-primary" id="ai-ask-btn" ${aiBusy ? 'disabled' : ''}>${aiBusy ? 'Reading PDF...' : 'Ask Book AI'}</button>
+        </div>
         <div class="stack">
           ${aiMessages
             .map(
@@ -474,13 +519,28 @@ export function renderAiAnalyzer(container, state, actions) {
                 </div>
                 ${
                   m.extracted
-                    ? `<div><strong style="color:var(--sky);font-size:0.78rem;">EXTRACTED FROM BOOK</strong><p style="margin-top:3px;">${esc(m.extracted)}</p></div>`
+                    ? `<div><strong style="color:var(--sky);font-size:0.78rem;">1. ORIGINAL EXTRACTED BOOK CONTENT</strong><p style="margin-top:4px;white-space:pre-line;">${esc(m.extracted)}</p></div>`
                     : ''
                 }
                 ${
                   m.explanation
-                    ? `<div><strong style="color:var(--lime);font-size:0.78rem;">${m.role === 'user' ? 'QUESTION' : 'AI / ENGINE EXPLANATION'}</strong><p style="margin-top:3px;">${esc(m.explanation)}</p></div>`
+                    ? `<div><strong style="color:var(--lime);font-size:0.78rem;">${m.role === 'user' ? 'QUESTION' : '2. AI EXPLANATION'}</strong><p style="margin-top:4px;white-space:pre-line;">${esc(m.explanation)}</p></div>`
                     : `<p>${esc(m.text || '')}</p>`
+                }
+                ${
+                  m.engineNote
+                    ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><strong style="color:var(--amber);font-size:0.76rem;">3. OPTIONAL CHESS-ENGINE ANALYSIS</strong><p class="mono" style="margin-top:4px;font-size:0.82rem;">${esc(m.engineNote)}</p></div>`
+                    : ''
+                }
+                ${
+                  m.role === 'assistant' && (m.offerPdfReader || m.offerSettings || m.needsManualDiagram || m.verifiedFen || (m.citedPages && m.citedPages.length))
+                    ? `<div class="row" style="margin-top:4px;">
+                        ${(m.citedPages || []).slice(0, 3).map((pg) => `<button class="btn btn-outline btn-sm ai-jump-pg" data-book="${esc(book?.id || '')}" data-pg="${pg}">Open PDF Reader p.${pg}</button>`).join('')}
+                        ${m.offerSettings ? `<button class="btn btn-outline btn-sm ai-open-settings">Add Gemini Key in Settings</button>` : ''}
+                        ${m.needsManualDiagram ? `<button class="btn btn-outline btn-sm ai-open-diag">Verify Diagram Manually</button>` : ''}
+                        ${m.verifiedFen ? `<button class="btn btn-sky btn-sm ai-open-eng" data-fen="${esc(m.verifiedFen)}">Open Position in Engine</button>` : ''}
+                      </div>`
+                    : ''
                 }
               </div>`
             )
@@ -491,8 +551,29 @@ export function renderAiAnalyzer(container, state, actions) {
   `;
 
   container.querySelector('#ai-book-sel')?.addEventListener('change', (e) => actions.selectBook(e.target.value));
+  container.querySelector('#ai-ocr-more-btn')?.addEventListener('click', () => {
+    if (book) actions.runRemainingOcr(book.id);
+  });
+  container.querySelector('#ai-reindex-btn')?.addEventListener('click', () => {
+    if (book) actions.reindexBook(book.id);
+  });
   container.querySelectorAll('[data-domain]').forEach((el) =>
     el.addEventListener('click', () => actions.setAiDomain(el.dataset.domain))
+  );
+  container.querySelectorAll('.ai-quick-q').forEach((el) =>
+    el.addEventListener('click', () => actions.askBookQuestion(book?.id, el.dataset.q))
+  );
+  container.querySelectorAll('.ai-jump-pg').forEach((el) =>
+    el.addEventListener('click', () => actions.openReaderAtPage(el.dataset.book, Number(el.dataset.pg)))
+  );
+  container.querySelectorAll('.ai-open-diag').forEach((el) =>
+    el.addEventListener('click', () => actions.navigate('diagram_recognition'))
+  );
+  container.querySelectorAll('.ai-open-settings').forEach((el) =>
+    el.addEventListener('click', () => actions.navigate('settings'))
+  );
+  container.querySelectorAll('.ai-open-eng').forEach((el) =>
+    el.addEventListener('click', () => actions.openEngineWithFen(el.dataset.fen))
   );
   container.querySelector('#ai-ask-btn')?.addEventListener('click', () => {
     const q = container.querySelector('#ai-q-input')?.value || '';
