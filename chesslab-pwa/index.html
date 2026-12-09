@@ -19,15 +19,83 @@
 </head>
 <body>
   <div id="app" class="app-root">
-    <div class="boot-loader">
+    <div class="boot-loader" id="boot-loader">
       <img src="./icons/icon-192.png" alt="ChessLab 2.0" class="boot-icon" />
       <h1>ChessLab 2.0</h1>
-      <p>Loading your personal chess academy...</p>
+      <p id="boot-status">Loading your personal chess academy...</p>
+      <div id="boot-error-panel" style="display:none;max-width:380px;margin-top:10px;padding:12px 14px;border-radius:12px;border:1px solid #EF4444;background:#1B2029;color:#F4F6FA;font-size:0.86rem;line-height:1.45;">
+        <p id="boot-error-detail" style="margin:0 0 10px 0;color:#FCA5A5;"></p>
+        <button id="boot-reset-btn" type="button" style="min-height:42px;padding:8px 14px;border-radius:10px;border:none;background:#A3E635;color:#101706;font-weight:700;cursor:pointer;">
+          Reset Cache &amp; Reload
+        </button>
+      </div>
     </div>
   </div>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script>
+    (function () {
+      window.__CHESSLAB_BOOTED__ = false;
+      function showBootError(reason) {
+        if (window.__CHESSLAB_BOOTED__) return;
+        var status = document.getElementById('boot-status');
+        var panel = document.getElementById('boot-error-panel');
+        var detail = document.getElementById('boot-error-detail');
+        var btn = document.getElementById('boot-reset-btn');
+        if (status) status.textContent = 'Startup could not complete.';
+        if (detail) detail.textContent = String(reason || 'Failed to load ./js/app.js module.');
+        if (panel) panel.style.display = 'block';
+        if (btn && !btn.dataset.wired) {
+          btn.dataset.wired = '1';
+          btn.onclick = function () {
+            Promise.resolve()
+              .then(function () {
+                if ('serviceWorker' in navigator) {
+                  return navigator.serviceWorker.getRegistrations().then(function (regs) {
+                    return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                  });
+                }
+              })
+              .then(function () {
+                if ('caches' in window) {
+                  return caches.keys().then(function (keys) {
+                    return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                  });
+                }
+              })
+              .finally(function () {
+                window.location.reload();
+              });
+          };
+        }
+      }
+      window.__CHESSLAB_BOOT_ERROR__ = showBootError;
+
+      if (window.location.protocol === 'file:' || window.location.protocol === 'content:') {
+        showBootError('Browser security blocks ES modules over local file:// or content:// URLs. Open ChessLab 2.0 from your HTTPS GitHub Pages URL.');
+        return;
+      }
+
+      window.addEventListener('error', function (ev) {
+        if (!window.__CHESSLAB_BOOTED__) {
+          showBootError(ev && (ev.message || (ev.target && ev.target.src)) || 'Script error while loading ChessLab.');
+        }
+      }, true);
+
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (!window.__CHESSLAB_BOOTED__) {
+          showBootError(ev && ev.reason && (ev.reason.message || ev.reason) || 'Startup promise rejected.');
+        }
+      });
+
+      setTimeout(function () {
+        if (!window.__CHESSLAB_BOOTED__) {
+          showBootError('Timed out loading JavaScript modules (./js/app.js). Verify that the js/, css/, and icons/ folders are present alongside index.html.');
+        }
+      }, 6500);
+    })();
+  </script>
+  <script type="module" src="./js/app.js" onerror="window.__CHESSLAB_BOOT_ERROR__('Failed to load ./js/app.js (check that the js/ folder was uploaded).')"></script>
 </body>
 </html>

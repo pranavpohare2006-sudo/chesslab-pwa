@@ -1000,6 +1000,27 @@ window.addEventListener('hashchange', () => {
   render();
 });
 
-applyHashRoute();
-initSessionData();
-render();
+function bootApp() {
+  try {
+    applyHashRoute();
+    initSessionData();
+    render();
+    window.__CHESSLAB_BOOTED__ = true;
+  } catch (err) {
+    // Recover from corrupted persisted session or starter schema
+    setSessionUser(null);
+    state.sessionUser = null;
+    state.data = null;
+    try {
+      render();
+      window.__CHESSLAB_BOOTED__ = true;
+      showToast('Recovered session after startup error.');
+    } catch (innerErr) {
+      if (typeof window.__CHESSLAB_BOOT_ERROR__ === 'function') {
+        window.__CHESSLAB_BOOT_ERROR__(innerErr || err);
+      }
+    }
+  }
+}
+
+bootApp();

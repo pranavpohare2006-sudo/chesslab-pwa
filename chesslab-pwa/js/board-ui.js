@@ -232,7 +232,13 @@ export function drawWeeklyChart(canvas, values) {
 
     ctx.fillStyle = v > 0 ? '#A3E635' : '#2C3444';
     ctx.beginPath();
-    ctx.roundRect(x, Math.min(y, h - padB - 6), rw, Math.max(6, bh), 8);
+    const ry = Math.min(y, h - padB - 6);
+    const rh = Math.max(6, bh);
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, ry, rw, rh, 8);
+    } else {
+      ctx.rect(x, ry, rw, rh);
+    }
     ctx.fill();
 
     ctx.fillStyle = '#F4F6FA';

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chesslab-pwa-v2';
+const CACHE_NAME = 'chesslab-pwa-v3';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -23,7 +23,9 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(SHELL_ASSETS.map((asset) => cache.add(asset)))
+    )
   );
   self.skipWaiting();
 });
@@ -65,7 +67,7 @@ self.addEventListener('fetch', (event) => {
             }
             return res;
           })
-          .catch(() => cached || (req.mode === 'navigate' ? caches.match('./index.html') : undefined));
+          .catch(() => cached || (req.mode === 'navigate' ? caches.match('./index.html') : new Response('', { status: 504 })));
         return cached || networkFetch;
       })
     );

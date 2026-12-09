@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="refresh" content="0; url=./chesslab-pwa/index.html" />
+  <meta name="theme-color" content="#111318" />
+  <title>ChessLab 2.0 — Launching PWA</title>
+  <script>
+    (function () {
+      var target = './chesslab-pwa/index.html' + (window.location.search || '') + (window.location.hash || '');
+      window.location.replace(target);
+    })();
+  </script>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111318;color:#F4F6FA;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;">
+  <div>
+    <h1 style="margin:0 0 8px 0;">ChessLab 2.0</h1>
+    <p style="margin:0 0 16px 0;color:#9CA3AF;">Opening ChessLab Progressive Web App...</p>
+    <a href="./chesslab-pwa/index.html" style="display:inline-block;padding:12px 18px;border-radius:12px;background:#A3E635;color:#101706;font-weight:700;text-decoration:none;">Launch ChessLab 2.0</a>
+  </div>
+</body>
+</html>

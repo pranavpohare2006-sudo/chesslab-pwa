@@ -6,8 +6,41 @@ const DATA_PREFIX = 'chesslab_pwa_data_v1_';
 const IDB_NAME = 'ChessLabPwaFiles';
 const IDB_STORE = 'pdfs';
 
+const memoryStorage = new Map();
+
+function safeGetItem(key) {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? memoryStorage.get(key) ?? null;
+  } catch {
+    return memoryStorage.get(key) ?? null;
+  }
+}
+
+function safeSetItem(key, value) {
+  const str = String(value);
+  memoryStorage.set(key, str);
+  try {
+    globalThis.localStorage?.setItem(key, str);
+  } catch {
+    // Fallback cleanly to in-memory storage when browser blocks storage
+  }
+}
+
+function safeRemoveItem(key) {
+  memoryStorage.delete(key);
+  try {
+    globalThis.localStorage?.removeItem(key);
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
 function openIdb() {
   return new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
     const req = indexedDB.open(IDB_NAME, 1);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(IDB_STORE)) {
@@ -57,42 +90,69 @@ export async function hashPassword(password) {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  return btoa(password);
+  return btoa(unescape(encodeURIComponent(password)));
 }
 
 export function getLocalAccounts() {
   try {
-    return JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '{}');
+    const parsed = JSON.parse(safeGetItem(ACCOUNTS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }
 }
 
 export function saveLocalAccounts(accounts) {
-  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  safeSetItem(ACCOUNTS_KEY, JSON.stringify(accounts));
 }
 
 export function getSessionUser() {
   try {
-    return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    const parsed = JSON.parse(safeGetItem(SESSION_KEY) || 'null');
+    return parsed && typeof parsed === 'object' && parsed.uid ? parsed : null;
   } catch {
     return null;
   }
 }
 
 export function setSessionUser(user) {
-  if (!user) {
-    localStorage.removeItem(SESSION_KEY);
-  } else {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+  if (!user) safeRemoveItem(SESSION_KEY);
+  else safeSetItem(SESSION_KEY, JSON.stringify(user));
+}
+
+function normalizeUserData(raw, displayName) {
+  const starter = createStarterData();
+  if (!raw || typeof raw !== 'object') {
+    starter.profile.displayName = displayName || starter.profile.displayName;
+    return starter;
   }
+  return {
+    profile: {
+      ...starter.profile,
+      ...(raw.profile && typeof raw.profile === 'object' ? raw.profile : {}),
+      displayName: raw.profile?.displayName || displayName || starter.profile.displayName,
+      weeklySolved: Array.isArray(raw.profile?.weeklySolved) && raw.profile.weeklySolved.length === 7
+        ? raw.profile.weeklySolved
+        : starter.profile.weeklySolved,
+      ratingHistory: Array.isArray(raw.profile?.ratingHistory) && raw.profile.ratingHistory.length > 0
+        ? raw.profile.ratingHistory
+        : starter.profile.ratingHistory,
+    },
+    books: Array.isArray(raw.books) ? raw.books : starter.books,
+    diagrams: Array.isArray(raw.diagrams) ? raw.diagrams : starter.diagrams,
+    puzzles: Array.isArray(raw.puzzles) && raw.puzzles.length > 0 ? raw.puzzles : starter.puzzles,
+    bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : starter.bookmarks,
+  };
 }
 
 export function loadUserData(uid, displayName = 'Chess Scholar') {
   const key = `${DATA_PREFIX}${uid}`;
   try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw);
+    const raw = safeGetItem(key);
+    if (raw) {
+      const normalized = normalizeUserData(JSON.parse(raw), displayName);
+      return normalized;
+    }
   } catch {
     // Fallback to starter seed
   }
@@ -103,15 +163,15 @@ export function loadUserData(uid, displayName = 'Chess Scholar') {
 }
 
 export function saveUserData(uid, data) {
-  localStorage.setItem(`${DATA_PREFIX}${uid}`, JSON.stringify(data));
+  safeSetItem(`${DATA_PREFIX}${uid}`, JSON.stringify(data));
 }
 
 export function getGeminiBrowserKey() {
-  return localStorage.getItem('chesslab_pwa_gemini_key') || '';
+  return safeGetItem('chesslab_pwa_gemini_key') || '';
 }
 
 export function setGeminiBrowserKey(key) {
   const clean = String(key || '').trim();
-  if (!clean) localStorage.removeItem('chesslab_pwa_gemini_key');
-  else localStorage.setItem('chesslab_pwa_gemini_key', clean);
+  if (!clean) safeRemoveItem('chesslab_pwa_gemini_key');
+  else safeSetItem('chesslab_pwa_gemini_key', clean);
 }

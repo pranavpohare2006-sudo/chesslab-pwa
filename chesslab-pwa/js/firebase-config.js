@@ -29,9 +29,13 @@ export function getSavedFirebaseWebConfig() {
 }
 
 export function saveFirebaseWebConfig(cfg) {
-  if (!cfg || !cfg.apiKey || !cfg.appId) {
-    localStorage.removeItem('chesslab_pwa_firebase_config');
-    return;
+  try {
+    if (!cfg || !cfg.apiKey || !cfg.appId) {
+      localStorage.removeItem('chesslab_pwa_firebase_config');
+      return;
+    }
+    localStorage.setItem('chesslab_pwa_firebase_config', JSON.stringify(cfg));
+  } catch {
+    // Ignore storage quota / security errors
   }
-  localStorage.setItem('chesslab_pwa_firebase_config', JSON.stringify(cfg));
 }
