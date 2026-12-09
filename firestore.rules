@@ -1,0 +1,302 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.rating is int && data.rating >= 100 && data.rating <= 3500 &&
+        data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000 &&
+        data.puzzlesAttempted is int && data.puzzlesAttempted >= 0 && data.puzzlesAttempted <= 1000000 &&
+        data.puzzlesSolved is int && data.puzzlesSolved >= 0 && data.puzzlesSolved <= 1000000 &&
+        data.firstTrySolves is int && data.firstTrySolves >= 0 && data.firstTrySolves <= 1000000 &&
+        data.avgSolveTimeSec is int && data.avgSolveTimeSec >= 0 && data.avgSolveTimeSec <= 86400 &&
+        data.weeklySolved is list && data.weeklySolved.size() <= 7 &&
+        (data.weeklySolved.size() == 0 || data.weeklySolved[0] is int) &&
+        data.ratingHistory is list && data.ratingHistory.size() <= 12 &&
+        (data.ratingHistory.size() == 0 || data.ratingHistory[0] is int) &&
+        data.boardTheme in ['OBSIDIAN', 'WALNUT', 'EMERALD', 'SLATE'] &&
+        data.pieceStyle in ['STAUNTON', 'NEO', 'CLASSIC'] &&
+        data.showCoordinates is bool &&
+        data.soundEnabled is bool &&
+        data.timerEnabled is bool &&
+        data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 200 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChessBook(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.author is string && data.author.size() >= 1 && data.author.size() <= 160 &&
+        data.category in ['TACTICS', 'ENDGAME', 'STRATEGY', 'OPENING'] &&
+        data.coverKey is string && data.coverKey.size() <= 60 &&
+        (!('localUri' in data) || (data.localUri is string && data.localUri.size() <= 1000)) &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 1000000000 &&
+        data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000 &&
+        data.currentPage is int && data.currentPage >= 1 && data.currentPage <= 5000 &&
+        data.processingStage in ['UPLOADED', 'EXTRACTING', 'RECOGNIZING_DIAGRAMS', 'EXTRACTING_MOVES', 'VERIFYING_POSITIONS', 'READY'] &&
+        data.processingProgress is int && data.processingProgress >= 0 && data.processingProgress <= 100 &&
+        data.ocrEnabled is bool &&
+        data.bookmarked is bool &&
+        data.chaptersSummary is list && data.chaptersSummary.size() <= 40 &&
+        (data.chaptersSummary.size() == 0 || data.chaptersSummary[0] is string) &&
+        data.aiOverview is string && data.aiOverview.size() <= 4000 &&
+        (!('lastReadAt' in data) || isValidTimestamp(data.lastReadAt)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChessDiagram(data, userId) {
+      return data.userId == userId &&
+        data.bookId is string && data.bookId.size() >= 1 && data.bookId.size() <= 128 &&
+        data.bookTitle is string && data.bookTitle.size() >= 1 && data.bookTitle.size() <= 200 &&
+        data.chapter is string && data.chapter.size() <= 200 &&
+        data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 5000 &&
+        data.diagramLabel is string && data.diagramLabel.size() >= 1 && data.diagramLabel.size() <= 80 &&
+        data.fen is string && data.fen.size() >= 10 && data.fen.size() <= 160 &&
+        data.sideToMove in ['w', 'b'] &&
+        data.classification in ['PUZZLE', 'EXAMPLE', 'POSITION', 'GAME_DIAGRAM'] &&
+        data.confidence is int && data.confidence >= 0 && data.confidence <= 100 &&
+        data.verified is bool &&
+        data.openingName is string && data.openingName.size() <= 140 &&
+        data.extractedText is string && data.extractedText.size() <= 4000 &&
+        data.notes is string && data.notes.size() <= 4000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChessPuzzle(data, userId) {
+      return data.userId == userId &&
+        data.bookId is string && data.bookId.size() >= 1 && data.bookId.size() <= 128 &&
+        data.bookTitle is string && data.bookTitle.size() >= 1 && data.bookTitle.size() <= 200 &&
+        data.chapter is string && data.chapter.size() <= 200 &&
+        data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 5000 &&
+        data.puzzleNumber is string && data.puzzleNumber.size() >= 1 && data.puzzleNumber.size() <= 60 &&
+        data.fen is string && data.fen.size() >= 10 && data.fen.size() <= 160 &&
+        data.sideToMove in ['w', 'b'] &&
+        data.solutionMoves is list && data.solutionMoves.size() >= 1 && data.solutionMoves.size() <= 24 &&
+        data.solutionMoves[0] is string &&
+        data.altSolutionMoves is list && data.altSolutionMoves.size() <= 24 &&
+        (data.altSolutionMoves.size() == 0 || data.altSolutionMoves[0] is string) &&
+        data.bookExplanation is string && data.bookExplanation.size() <= 4000 &&
+        data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 100 &&
+        data.difficulty in ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'MASTER'] &&
+        data.confidence is int && data.confidence >= 0 && data.confidence <= 100 &&
+        data.verified is bool &&
+        data.solved is bool &&
+        data.solvedFirstTry is bool &&
+        data.incorrectCount is int && data.incorrectCount >= 0 && data.incorrectCount <= 10000 &&
+        data.savedForRevision is bool &&
+        data.srsIntervalDays is int && data.srsIntervalDays >= 0 && data.srsIntervalDays <= 365 &&
+        data.nextReviewEpochMs is int && data.nextReviewEpochMs >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReaderBookmark(data, userId) {
+      return data.userId == userId &&
+        data.bookId is string && data.bookId.size() >= 1 && data.bookId.size() <= 128 &&
+        data.bookTitle is string && data.bookTitle.size() >= 1 && data.bookTitle.size() <= 200 &&
+        data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 5000 &&
+        data.chapter is string && data.chapter.size() <= 200 &&
+        data.highlightText is string && data.highlightText.size() <= 2000 &&
+        data.userNote is string && data.userNote.size() <= 2000 &&
+        data.linkedFen is string && data.linkedFen.size() <= 160 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'rating', 'streakDays', 'puzzlesAttempted', 'puzzlesSolved',
+          'firstTrySolves', 'avgSolveTimeSec', 'weeklySolved', 'ratingHistory',
+          'boardTheme', 'pieceStyle', 'showCoordinates', 'soundEnabled', 'timerEnabled', 'dailyGoal',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'rating', 'streakDays', 'puzzlesAttempted', 'puzzlesSolved',
+          'firstTrySolves', 'avgSolveTimeSec', 'weeklySolved', 'ratingHistory',
+          'boardTheme', 'pieceStyle', 'showCoordinates', 'soundEnabled', 'timerEnabled', 'dailyGoal',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'rating', 'streakDays', 'puzzlesAttempted', 'puzzlesSolved',
+          'firstTrySolves', 'avgSolveTimeSec', 'weeklySolved', 'ratingHistory',
+          'boardTheme', 'pieceStyle', 'showCoordinates', 'soundEnabled', 'timerEnabled', 'dailyGoal',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /books/{bookId} {
+        allow get: if isOwner(userId) && isValidId(bookId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(bookId) &&
+          incoming().keys().hasAll([
+            'userId', 'title', 'author', 'category', 'coverKey', 'fileSizeBytes', 'pageCount',
+            'currentPage', 'processingStage', 'processingProgress', 'ocrEnabled', 'bookmarked',
+            'chaptersSummary', 'aiOverview', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'author', 'category', 'coverKey', 'localUri', 'fileSizeBytes', 'pageCount',
+            'currentPage', 'processingStage', 'processingProgress', 'ocrEnabled', 'bookmarked',
+            'chaptersSummary', 'aiOverview', 'lastReadAt', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidChessBook(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(bookId) &&
+          isValidChessBook(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'author', 'category', 'coverKey', 'localUri', 'pageCount',
+            'currentPage', 'processingStage', 'processingProgress', 'ocrEnabled', 'bookmarked',
+            'chaptersSummary', 'aiOverview', 'lastReadAt', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(bookId);
+      }
+
+      match /diagrams/{diagramId} {
+        allow get: if isOwner(userId) && isValidId(diagramId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(diagramId) &&
+          incoming().keys().hasAll([
+            'userId', 'bookId', 'bookTitle', 'chapter', 'pageNumber', 'diagramLabel',
+            'fen', 'sideToMove', 'classification', 'confidence', 'verified',
+            'openingName', 'extractedText', 'notes', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'bookId', 'bookTitle', 'chapter', 'pageNumber', 'diagramLabel',
+            'fen', 'sideToMove', 'classification', 'confidence', 'verified',
+            'openingName', 'extractedText', 'notes', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidChessDiagram(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(diagramId) &&
+          isValidChessDiagram(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chapter', 'diagramLabel', 'fen', 'sideToMove', 'classification',
+            'confidence', 'verified', 'openingName', 'extractedText', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(diagramId);
+      }
+
+      match /puzzles/{puzzleId} {
+        allow get: if isOwner(userId) && isValidId(puzzleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(puzzleId) &&
+          incoming().keys().hasAll([
+            'userId', 'bookId', 'bookTitle', 'chapter', 'pageNumber', 'puzzleNumber',
+            'fen', 'sideToMove', 'solutionMoves', 'altSolutionMoves', 'bookExplanation',
+            'theme', 'difficulty', 'confidence', 'verified', 'solved', 'solvedFirstTry',
+            'incorrectCount', 'savedForRevision', 'srsIntervalDays', 'nextReviewEpochMs',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'bookId', 'bookTitle', 'chapter', 'pageNumber', 'puzzleNumber',
+            'fen', 'sideToMove', 'solutionMoves', 'altSolutionMoves', 'bookExplanation',
+            'theme', 'difficulty', 'confidence', 'verified', 'solved', 'solvedFirstTry',
+            'incorrectCount', 'savedForRevision', 'srsIntervalDays', 'nextReviewEpochMs',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidChessPuzzle(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(puzzleId) &&
+          isValidChessPuzzle(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fen', 'sideToMove', 'solutionMoves', 'altSolutionMoves', 'bookExplanation',
+            'theme', 'difficulty', 'confidence', 'verified', 'solved', 'solvedFirstTry',
+            'incorrectCount', 'savedForRevision', 'srsIntervalDays', 'nextReviewEpochMs',
+            'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(puzzleId);
+      }
+
+      match /bookmarks/{bookmarkId} {
+        allow get: if isOwner(userId) && isValidId(bookmarkId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(bookmarkId) &&
+          incoming().keys().hasAll([
+            'userId', 'bookId', 'bookTitle', 'pageNumber', 'chapter',
+            'highlightText', 'userNote', 'linkedFen', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'bookId', 'bookTitle', 'pageNumber', 'chapter',
+            'highlightText', 'userNote', 'linkedFen', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidReaderBookmark(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(bookmarkId) &&
+          isValidReaderBookmark(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'highlightText', 'userNote', 'linkedFen', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(bookmarkId);
+      }
+    }
+  }
+}

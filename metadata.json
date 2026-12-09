@@ -1,0 +1,6 @@
+{
+  "name": "ChessLab 2.0",
+  "description": "AI chess book intelligence and personal training platform that transforms chess PDFs into interactive positions, verified puzzles, spaced repetition, and AI study sessions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

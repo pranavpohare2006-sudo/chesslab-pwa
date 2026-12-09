@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "ChessLab 2.0 user profile, training telemetry, and board/study preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Player display name." },
+        "rating": { "type": "integer", "description": "Current estimated training rating." },
+        "streakDays": { "type": "integer", "description": "Daily study streak count." },
+        "puzzlesAttempted": { "type": "integer", "description": "Total puzzles attempted." },
+        "puzzlesSolved": { "type": "integer", "description": "Total puzzles solved." },
+        "firstTrySolves": { "type": "integer", "description": "Puzzles solved on first attempt." },
+        "avgSolveTimeSec": { "type": "integer", "description": "Average solve duration in seconds." },
+        "weeklySolved": { "type": "array", "description": "7-day solved puzzle counts." },
+        "ratingHistory": { "type": "array", "description": "Monthly rating progression points." },
+        "boardTheme": { "type": "string", "enum": ["OBSIDIAN", "WALNUT", "EMERALD", "SLATE"] },
+        "pieceStyle": { "type": "string", "enum": ["STAUNTON", "NEO", "CLASSIC"] },
+        "showCoordinates": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "timerEnabled": { "type": "boolean" },
+        "dailyGoal": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "displayName", "rating", "streakDays", "puzzlesAttempted", "puzzlesSolved",
+        "firstTrySolves", "avgSolveTimeSec", "weeklySolved", "ratingHistory",
+        "boardTheme", "pieceStyle", "showCoordinates", "soundEnabled", "timerEnabled", "dailyGoal",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ChessBook": {
+      "title": "ChessBook",
+      "description": "Uploaded or curated chess book PDF with processing pipeline status and structured chapter index.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "author": { "type": "string" },
+        "category": { "type": "string", "enum": ["TACTICS", "ENDGAME", "STRATEGY", "OPENING"] },
+        "coverKey": { "type": "string" },
+        "localUri": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "pageCount": { "type": "integer" },
+        "currentPage": { "type": "integer" },
+        "processingStage": {
+          "type": "string",
+          "enum": ["UPLOADED", "EXTRACTING", "RECOGNIZING_DIAGRAMS", "EXTRACTING_MOVES", "VERIFYING_POSITIONS", "READY"]
+        },
+        "processingProgress": { "type": "integer" },
+        "ocrEnabled": { "type": "boolean" },
+        "bookmarked": { "type": "boolean" },
+        "chaptersSummary": { "type": "array" },
+        "aiOverview": { "type": "string" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "title", "author", "category", "coverKey", "fileSizeBytes", "pageCount",
+        "currentPage", "processingStage", "processingProgress", "ocrEnabled", "bookmarked",
+        "chaptersSummary", "aiOverview", "createdAt", "updatedAt"
+      ]
+    },
+    "ChessDiagram": {
+      "title": "ChessDiagram",
+      "description": "Extracted chess diagram position with recognition confidence and verification state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "chapter": { "type": "string" },
+        "pageNumber": { "type": "integer" },
+        "diagramLabel": { "type": "string" },
+        "fen": { "type": "string" },
+        "sideToMove": { "type": "string", "enum": ["w", "b"] },
+        "classification": { "type": "string", "enum": ["PUZZLE", "EXAMPLE", "POSITION", "GAME_DIAGRAM"] },
+        "confidence": { "type": "integer" },
+        "verified": { "type": "boolean" },
+        "openingName": { "type": "string" },
+        "extractedText": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "bookId", "bookTitle", "chapter", "pageNumber", "diagramLabel",
+        "fen", "sideToMove", "classification", "confidence", "verified",
+        "openingName", "extractedText", "notes", "createdAt", "updatedAt"
+      ]
+    },
+    "ChessPuzzle": {
+      "title": "ChessPuzzle",
+      "description": "Extracted tactical or strategic exercise with full move line, SRS state, and confidence score.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "chapter": { "type": "string" },
+        "pageNumber": { "type": "integer" },
+        "puzzleNumber": { "type": "string" },
+        "fen": { "type": "string" },
+        "sideToMove": { "type": "string", "enum": ["w", "b"] },
+        "solutionMoves": { "type": "array" },
+        "altSolutionMoves": { "type": "array" },
+        "bookExplanation": { "type": "string" },
+        "theme": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "MASTER"] },
+        "confidence": { "type": "integer" },
+        "verified": { "type": "boolean" },
+        "solved": { "type": "boolean" },
+        "solvedFirstTry": { "type": "boolean" },
+        "incorrectCount": { "type": "integer" },
+        "savedForRevision": { "type": "boolean" },
+        "srsIntervalDays": { "type": "integer" },
+        "nextReviewEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "bookId", "bookTitle", "chapter", "pageNumber", "puzzleNumber",
+        "fen", "sideToMove", "solutionMoves", "altSolutionMoves", "bookExplanation",
+        "theme", "difficulty", "confidence", "verified", "solved", "solvedFirstTry",
+        "incorrectCount", "savedForRevision", "srsIntervalDays", "nextReviewEpochMs",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ReaderBookmark": {
+      "title": "ReaderBookmark",
+      "description": "Highlighted book passage, reader note, and linked interactive chess position.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "pageNumber": { "type": "integer" },
+        "chapter": { "type": "string" },
+        "highlightText": { "type": "string" },
+        "userNote": { "type": "string" },
+        "linkedFen": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "bookId", "bookTitle", "pageNumber", "chapter",
+        "highlightText", "userNote", "linkedFen", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User training profile, stats, and preferences."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": { "$ref": "#/entities/ChessBook" },
+      "description": "User-owned chess book library records."
+    },
+    "/users/{userId}/diagrams/{diagramId}": {
+      "schema": { "$ref": "#/entities/ChessDiagram" },
+      "description": "Recognized and verified chess diagrams linked to books."
+    },
+    "/users/{userId}/puzzles/{puzzleId}": {
+      "schema": { "$ref": "#/entities/ChessPuzzle" },
+      "description": "Extracted chess puzzles and spaced repetition progress."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/ReaderBookmark" },
+      "description": "User highlights, bookmarks, and notes from PDF reader."
+    }
+  }
+}
